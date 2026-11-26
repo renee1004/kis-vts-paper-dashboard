@@ -11,6 +11,7 @@ import {
   VTS_BASE_URL,
 } from "@/lib/domain";
 import { redactSensitiveText } from "@/lib/redact";
+import { parseOrderNo, parseYmd } from "@/lib/kis-fields";
 import { addLog, loadSecrets, saveSecrets, setLastError, state } from "@/lib/store";
 import { completedBars, type DailyBar } from "@/lib/strategy";
 import { domesticMarketDate, usMarketDate } from "@/lib/market-hours";
@@ -450,7 +451,7 @@ export class KisVtsClient {
     const rows = Array.isArray(body.output2) ? body.output2 : [];
     return completedBars(rows.map((raw) => {
       const row = raw as Record<string, unknown>;
-      return { date: safeText(row.xymd), close: safeNumber(row.clos) };
+      return { date: parseYmd(row.xymd), close: safeNumber(row.clos) };
     }), usMarketDate());
   }
 
@@ -584,7 +585,7 @@ export class KisVtsClient {
       input.stockCode,
     );
     const output = (body.output ?? {}) as Record<string, unknown>;
-    const orderNo = safeText(output.ODNO ?? output.odno);
+    const orderNo = parseOrderNo(output.ODNO ?? output.odno);
     const branchNo = safeText(
       output.KRX_FWDG_ORD_ORGNO ??
         output.krx_fwdg_ord_orgno ??
@@ -630,8 +631,8 @@ export class KisVtsClient {
     return rows.map((raw) => {
       const row = raw as Record<string, unknown>;
       return {
-        orderDate: safeText(row.ord_dt, orderDate),
-        orderNo: safeText(row.odno),
+        orderDate: parseYmd(row.ord_dt) || orderDate,
+        orderNo: parseOrderNo(row.odno),
         branchNo: safeText(row.ord_gno_brno),
         stockCode: safeText(row.pdno),
         filledQuantity: safeNumber(row.ft_ccld_qty),
@@ -691,13 +692,13 @@ export class KisVtsClient {
       new URLSearchParams({ FID_COND_MRKT_DIV_CODE: "J", FID_INPUT_ISCD: stockCode }), stockCode);
     const today = domesticMarketDate();
     const rows = (Array.isArray(body.output) ? body.output : []).map((raw) => raw as Record<string, unknown>)
-      .filter((r) => /^\d{8}$/.test(safeText(r.stck_bsop_date)) && safeText(r.stck_bsop_date) < today)
+      .filter((r) => parseYmd(r.stck_bsop_date) !== "" && parseYmd(r.stck_bsop_date) < today)
       .filter((r) => safeText(r.frgn_ntby_tr_pbmn) !== "" && safeText(r.orgn_ntby_tr_pbmn) !== "").slice(0, days);
     if (rows.length < days) throw new Error("KIS_INVESTOR_EMPTY");
     const sum = (field: string) => rows.reduce((total, r) => total + Number(safeText(r[field])) * 1e6, 0);
     const foreignNetKrw = sum("frgn_ntby_tr_pbmn"), institutionNetKrw = sum("orgn_ntby_tr_pbmn");
     if (!Number.isFinite(foreignNetKrw) || !Number.isFinite(institutionNetKrw)) throw new Error("KIS_INVESTOR_INVALID");
-    return { foreignNetKrw, institutionNetKrw, days: rows.length, asOf: safeText(rows[0].stck_bsop_date) };
+    return { foreignNetKrw, institutionNetKrw, days: rows.length, asOf: parseYmd(rows[0].stck_bsop_date) };
   }
 
   async getDailyCandles(stockCode: string): Promise<number[]> {
@@ -726,7 +727,7 @@ export class KisVtsClient {
     const rows = Array.isArray(body.output2) ? body.output2 : [];
     return completedBars(rows.map((raw) => {
       const row = raw as Record<string, unknown>;
-      return { date: safeText(row.stck_bsop_date), close: safeNumber(row.stck_clpr), low: safeNumber(row.stck_lwpr) };
+      return { date: parseYmd(row.stck_bsop_date), close: safeNumber(row.stck_clpr), low: safeNumber(row.stck_lwpr) };
     }), domesticMarketDate());
   }
 
@@ -871,7 +872,7 @@ export class KisVtsClient {
       input.stockCode,
     );
     const output = (body.output ?? {}) as Record<string, unknown>;
-    const orderNo = safeText(output.ODNO ?? output.odno);
+    const orderNo = parseOrderNo(output.ODNO ?? output.odno);
     const branchNo = safeText(output.KRX_FWDG_ORD_ORGNO ?? output.krx_fwdg_ord_orgno);
     if (!orderNo) throw new Error("KIS_VTS_ORDER_NUMBER_MISSING");
     return {
@@ -911,8 +912,8 @@ export class KisVtsClient {
     return rows.map((raw) => {
       const row = raw as Record<string, unknown>;
       return {
-        orderDate: safeText(row.ord_dt, orderDate),
-        orderNo: safeText(row.odno),
+        orderDate: parseYmd(row.ord_dt) || orderDate,
+        orderNo: parseOrderNo(row.odno),
         branchNo: safeText(row.ord_gno_brno),
         stockCode: safeText(row.pdno),
         filledQuantity: safeNumber(row.tot_ccld_qty),
