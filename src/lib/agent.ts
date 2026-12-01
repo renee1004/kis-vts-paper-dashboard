@@ -5,7 +5,9 @@ import { decideScorecard, displayFundamentals, eventStatus, referencePsr, scoreF
   scoreMacro, scoreNews, scoreTechnical, technicalLevels, UNKNOWN_PSR } from "@/lib/scorecard";
 import { eventCalendar, recordDecisionEngineCutover, scorecardData, setScorecard, writeResearchHoldings, writeScorecardUniverse } from "@/lib/scorecard-data";
 import { dartFundamentals } from "@/lib/dart-data";
-import { ownedLot } from "@/lib/ownership";
+import { ownedLot, sellableQuantity } from "@/lib/ownership";
+import { preOrderSkipReason } from "@/lib/order-skip";
+import { getOrderDecision } from "@/lib/safety";
 import { kisFlows, kisFlowsDue, kisFundamentals, noteKisFlowsFailure, setKisFlows } from "@/lib/kis-quote-cache";
 import { domesticMarketDate, usMarketDate } from "@/lib/market-hours";
 import { USD_KRW_SAFETY_RATE } from "@/lib/domain";
@@ -96,7 +98,14 @@ async function analyzeWatchlistItem(
   if (price && intent.side !== "HOLD") {
     const lastDate = bars.at(-1)?.date ?? "";
     const ageDays = lastDate ? (Date.now() - Date.parse(lastDate.slice(0, 4) + "-" + lastDate.slice(4, 6) + "-" + lastDate.slice(6, 8) + "T00:00:00Z")) / 86400_000 : Infinity;
-    if (ageDays > 7 || (intent.side === "BUY" && Math.abs(price / bars.at(-1)!.close - 1) > 0.02)) {
+    const brokerQuantity = (isUs ? state.overseasPositions : state.positions)
+      .find((p) => p.stockCode === item.stockCode)?.quantity ?? 0;
+    const skipReason = preOrderSkipReason({ side: intent.side, gate: getOrderDecision(item.market),
+      sellableQuantity: sellableQuantity(state.vtsOrders, item.market, item.stockCode, brokerQuantity) });
+    if (skipReason) {
+      // Expected no-op (market closed / nothing to sell): not an order failure.
+      item.blockedReason = skipReason;
+    } else if (ageDays > 7 || (intent.side === "BUY" && Math.abs(price / bars.at(-1)!.close - 1) > 0.02)) {
       item.blockedReason = "STALE_CANDLES_OR_ENTRY_GAP";
     } else {
       const signalId = [STRATEGY_VERSION, item.market, item.stockCode, lastDate, intent.side].join(":");
